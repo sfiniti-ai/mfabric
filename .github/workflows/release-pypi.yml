@@ -1,0 +1,195 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Exact release git tag to qualify and publish (e.g. v0.3.0)"
+        required: true
+        type: string
+      expected_wheel_sha256:
+        description: "Optional SHA-256 of approved wheel"
+        required: false
+        type: string
+      expected_sdist_sha256:
+        description: "Optional SHA-256 of approved sdist"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  stage-distributions:
+    name: Stage & verify release distributions
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      EXPECTED_WHEEL_SHA256: ${{ inputs.expected_wheel_sha256 }}
+      EXPECTED_SDIST_SHA256: ${{ inputs.expected_sdist_sha256 }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify release tag matches pyproject.toml version
+        run: |
+          python - <<'PY'
+          import os, tomllib
+          tag = os.environ["RELEASE_TAG"].strip()
+          ver = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          assert tag == f"v{ver}", f"Release tag {tag!r} does not match pyproject.toml version v{ver!r}"
+          print(f"Verified tag {tag} == v{ver}")
+          PY
+
+      - name: Stage pre-approved GitHub Release assets (or build once deterministically) & run Twine strict check
+        run: |
+          python -m pip install --upgrade pip "build==1.2.2.post1" "setuptools==80.9.0" "wheel==0.45.1" "twine==6.1.0"
+          mkdir -p dist
+          if gh release download "$RELEASE_TAG" --dir dist --pattern "mfabric-*.whl" --pattern "mfabric-*.tar.gz"; then
+            echo "Downloaded pre-approved release archives attached to GitHub Release $RELEASE_TAG."
+          else
+            echo "No pre-attached archives on GitHub Release; building once with pinned backend."
+            SOURCE_DATE_EPOCH=1764288000 python -m build --no-isolation
+          fi
+          ls -la dist/
+          test $(ls dist/mfabric-*.whl | wc -l) -eq 1
+          test $(ls dist/mfabric-*.tar.gz | wc -l) -eq 1
+          python -m twine check --strict dist/mfabric-*.whl dist/mfabric-*.tar.gz
+          (cd dist && sha256sum mfabric-*.whl mfabric-*.tar.gz | tee SHA256SUMS.txt)
+          python - <<'PY'
+          import glob, hashlib, os
+          whl = glob.glob("dist/mfabric-*.whl")[0]
+          tgz = glob.glob("dist/mfabric-*.tar.gz")[0]
+          w_sha = hashlib.sha256(open(whl, "rb").read()).hexdigest()
+          s_sha = hashlib.sha256(open(tgz, "rb").read()).hexdigest()
+          exp_w = os.environ.get("EXPECTED_WHEEL_SHA256", "").strip().lower()
+          exp_s = os.environ.get("EXPECTED_SDIST_SHA256", "").strip().lower()
+          if exp_w:
+              assert w_sha == exp_w, f"Wheel SHA-256 mismatch: {w_sha} != {exp_w}"
+          if exp_s:
+              assert s_sha == exp_s, f"Sdist SHA-256 mismatch: {s_sha} != {exp_s}"
+          PY
+
+      - name: Upload staged release distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: mfabric-approved-dist
+          path: dist/
+
+  qualify-wheel-matrix:
+    name: Qualify Wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: [stage-distributions]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Download staged distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: mfabric-approved-dist
+          path: ${{ runner.temp }}/mfab-dist
+
+      - name: Verify SHA-256, install wheel, and run full test suite outside checkout
+        shell: bash
+        run: |
+          ISO_DIR="${RUNNER_TEMP}/mfab-release-isolated"
+          rm -rf "$ISO_DIR"
+          mkdir -p "$ISO_DIR"
+          cp -R tests "$ISO_DIR/tests"
+          rm -rf mfabric pyproject.toml setup.cfg
+
+          (cd "${RUNNER_TEMP}/mfab-dist" && sha256sum -c SHA256SUMS.txt)
+          WHEEL=$(ls "${RUNNER_TEMP}"/mfab-dist/mfabric-*.whl)
+          python -m pip install --upgrade pip
+          python -m pip install "$WHEEL" "pytest>=8.0"
+          python -m pip check
+
+          cd "$ISO_DIR"
+          mfab --version
+          mfabric --version
+          python -I -c "from pathlib import Path; import mfabric, sysconfig; pkg = Path(mfabric.__file__).resolve(); site = Path(sysconfig.get_path('purelib')).resolve(); print(pkg); assert pkg.is_relative_to(site)"
+          MFABRIC_ASSERT_INSTALLED_WHEEL=1 python -I -m pytest --import-mode=importlib -p no:cacheprovider -v tests
+
+  qualify-sdist:
+    name: Qualify Source Distribution (ubuntu-latest, Python 3.12)
+    needs: [stage-distributions]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download staged distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: mfabric-approved-dist
+          path: ${{ runner.temp }}/mfab-dist
+
+      - name: Verify SHA-256, install sdist, and run test suite outside checkout
+        run: |
+          ISO_DIR="${RUNNER_TEMP}/mfab-sdist-isolated"
+          mkdir -p "$ISO_DIR"
+          cp -R tests "$ISO_DIR/tests"
+          rm -rf mfabric pyproject.toml setup.cfg
+
+          (cd "${RUNNER_TEMP}/mfab-dist" && sha256sum -c SHA256SUMS.txt)
+          SDIST=$(ls "${RUNNER_TEMP}"/mfab-dist/mfabric-*.tar.gz)
+          python -m pip install --upgrade pip
+          python -m pip install "$SDIST" "pytest>=8.0"
+          python -m pip check
+
+          cd "$ISO_DIR"
+          mfab --version
+          MFABRIC_ASSERT_INSTALLED_WHEEL=1 python -I -m pytest --import-mode=importlib -p no:cacheprovider -q tests
+
+  publish-pypi:
+    name: Publish qualified distributions to PyPI via Trusted Publisher (OIDC)
+    needs: [stage-distributions, qualify-wheel-matrix, qualify-sdist]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/mfabric
+    permissions:
+      id-token: write
+    steps:
+      - name: Download qualified distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: mfabric-approved-dist
+          path: raw-dist/
+
+      - name: Verify SHA-256 integrity of exact qualified archives
+        run: |
+          (cd raw-dist && sha256sum -c SHA256SUMS.txt)
+          mkdir -p dist
+          cp raw-dist/mfabric-*.whl raw-dist/mfabric-*.tar.gz dist/
+          ls -la dist/
+
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

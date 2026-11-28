@@ -1,0 +1,19 @@
+# Third-Party Notices
+
+MFabric (`mfabric`) is licensed under the MIT License (`LICENSE`).
+
+## Bundled Data
+
+### EFF Large Wordlist (`mfabric/wordlists/eff_large_wordlist.txt`)
+- **Author:** Joseph Bonneau / Electronic Frontier Foundation (EFF)
+- **Source:** https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases (`https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt`)
+- **Grant & License:** Distributed unmodified (7,776 entries) under the Creative Commons Attribution 3.0 United States License (`CC BY 3.0 US`) granted by EFF in its 2016 wordlist release (`https://www.eff.org/files/2016/02/22/eff_letter_re_mail.pdf`).
+- **License Text / Deed:** https://creativecommons.org/licenses/by/3.0/us/legalcode.en (summary: https://creativecommons.org/licenses/by/3.0/us/)
+- **Usage:** Used unmodified to render human-verifiable 6-word Short Authentication Strings (SAS) during device pairing.
+
+## Runtime Dependencies (Installed via PyPI)
+
+MFabric declares the following open-source Python packages as runtime dependencies (none are vendored into MFabric distributions):
+- **`cryptography`** — Dual-licensed under Apache-2.0 or BSD-3-Clause.
+- **`psutil`** — Licensed under BSD-3-Clause.
+- **`zeroconf`** — Licensed under LGPL-2.1-or-later (imported dynamically at runtime for optional local mDNS service discovery).

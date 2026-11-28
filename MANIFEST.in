@@ -1,0 +1,13 @@
+include LICENSE
+include NOTICE
+include README.md
+include CHANGELOG.md
+include SECURITY.md
+include CONTRIBUTING.md
+recursive-include mfabric *.py py.typed *.txt
+recursive-include tests *.py
+global-exclude __pycache__ *.py[cod] *.sqlite *.secret *.log
+prune .github
+prune dist
+prune build
+prune .venv
