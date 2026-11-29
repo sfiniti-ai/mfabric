@@ -26,4 +26,4 @@
 
 ## Reporting a Vulnerability
 
-Please **do not** open a public GitHub issue for security vulnerabilities. Report suspected vulnerabilities privately to **security@sfiniti.ai** (or **mani@sfiniti.ai**) with reproduction steps and affected version details. We aim to acknowledge reports within 48 hours.
+Please **do not** open a public GitHub issue for security vulnerabilities. Report suspected vulnerabilities privately to **mani@sfiniti.ai** with reproduction steps and affected version details. We aim to acknowledge reports within 48 hours.
